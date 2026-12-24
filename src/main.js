@@ -241,6 +241,9 @@ function updateTray() {
     { label: "Tiếng chuông", type: "checkbox", checked: settings.sound, click: (m) => { settings.sound = m.checked; writeJson("cai-dat.json", settings); } },
     { label: "Tự chạy khi bật máy", type: "checkbox", checked: settings.autostart, click: (m) => { settings.autostart = m.checked; writeJson("cai-dat.json", settings); applyAutostart(); } },
     { label: "Phiên bản " + app.getVersion(), enabled: false },
+    upd.mac
+      ? { label: "⬇ Tải bản mới " + upd.mac, click: openMacDownload }
+      : { label: upd.label, enabled: !upd.busy, click: () => checkUpdate(true) },
     { type: "separator" },
     { label: "Đăng xuất", enabled: loggedIn, click: () => { clearSession(); status = "chưa đăng nhập"; updateTray(); showLogin(); } },
     { label: "Thoát (tắt thông báo)", click: () => app.exit(0) },
@@ -278,14 +281,73 @@ app.whenReady().then(() => {
   powerMonitor.on("resume", () => setTimeout(tick, 5000));
   powerMonitor.on("unlock-screen", () => setTimeout(tick, 2000));
 
-  // Windows tự cập nhật bản mới từ GitHub Releases (Mac cần chứng chỉ Apple mới tự cập nhật được).
-  if (app.isPackaged && process.platform === "win32") {
-    try {
-      const { autoUpdater } = require("electron-updater");
-      autoUpdater.autoInstallOnAppQuit = true;
-      const check = () => autoUpdater.checkForUpdates().catch(() => {});
-      autoUpdater.on("update-downloaded", () => setTimeout(() => autoUpdater.quitAndInstall(true, true), 2000));
-      setTimeout(check, 60000); setInterval(check, 6 * 3600 * 1000);
-    } catch {}
-  }
+  // Tự kiểm tra bản mới sau 1 phút rồi 6 tiếng/lần; người dùng bấm "Kiểm tra cập nhật" thì kiểm ngay.
+  if (app.isPackaged) { setTimeout(() => checkUpdate(false), 60000); setInterval(() => checkUpdate(false), 6 * 3600 * 1000); }
 });
+
+// ---------- cập nhật ----------
+// Windows: electron-updater tự tải từ GitHub Releases rồi cài lại, mở lại app.
+// Mac: không có chứng chỉ Apple nên không tự cài được → báo có bản mới, bấm là tải file .dmg đúng loại chip.
+const REL = "https://github.com/glab-pharma/glab-thong-bao/releases/latest/download/";
+const UPD_LABEL = "Kiểm tra cập nhật";
+let upd = { label: UPD_LABEL, busy: false, mac: null, manual: false };
+let updater = null;
+function setUpd(patch) { Object.assign(upd, patch); updateTray(); }
+function newer(a, b) { // a > b ?
+  const x = String(a).replace(/^v/, "").split(".").map(Number), y = String(b).split(".").map(Number);
+  for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); }
+  return false;
+}
+function openMacDownload() { shell.openExternal(REL + "GlabThongBao-Mac-" + (process.arch === "arm64" ? "arm64" : "x64") + ".dmg"); }
+function updInfo(title, body) { showPopup({ title, body, url: "/" }); }
+
+function getUpdater() {
+  if (updater) return updater;
+  const { autoUpdater } = require("electron-updater");
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on("update-available", (i) => {
+    setUpd({ busy: true, label: "Đang tải bản " + i.version + "…" });
+    if (upd.manual) updInfo("Có bản mới " + i.version, "Đang tải về. Xong app sẽ tự cài và mở lại (vài giây).");
+  });
+  autoUpdater.on("download-progress", (p) => setUpd({ label: "Đang tải bản mới " + Math.round(p.percent || 0) + "%" }));
+  autoUpdater.on("update-not-available", () => {
+    setUpd({ busy: false, label: UPD_LABEL });
+    if (upd.manual) updInfo("Đang dùng bản mới nhất", "Phiên bản " + app.getVersion() + ".");
+  });
+  autoUpdater.on("update-downloaded", () => { setUpd({ label: "Đang cài bản mới…" }); setTimeout(() => autoUpdater.quitAndInstall(true, true), 2000); });
+  autoUpdater.on("error", () => {
+    setUpd({ busy: false, label: UPD_LABEL });
+    if (upd.manual) updInfo("Chưa kiểm tra được cập nhật", "Kiểm tra mạng rồi bấm lại \"Kiểm tra cập nhật\".");
+  });
+  return (updater = autoUpdater);
+}
+
+async function checkUpdate(manual) {
+  if (upd.busy) return;
+  upd.manual = manual;
+  if (!app.isPackaged) { if (manual) updInfo("Bản chạy thử", "Chỉ bản cài đặt mới kiểm tra cập nhật được."); return; }
+  if (!isMac) {
+    try { setUpd({ busy: true, label: "Đang kiểm tra…" }); await getUpdater().checkForUpdates(); }
+    catch { setUpd({ busy: false, label: UPD_LABEL }); if (manual) updInfo("Chưa kiểm tra được cập nhật", "Kiểm tra mạng rồi bấm lại."); }
+    return;
+  }
+  setUpd({ busy: true, label: "Đang kiểm tra…" });
+  try {
+    const r = await fetch("https://api.github.com/repos/glab-pharma/glab-thong-bao/releases/latest", { headers: { Accept: "application/vnd.github+json" } });
+    if (!r.ok) throw new Error(String(r.status));
+    const v = String((await r.json()).tag_name || "").replace(/^v/, "");
+    if (v && newer(v, app.getVersion())) {
+      setUpd({ busy: false, label: UPD_LABEL, mac: v });
+      updInfo("Có bản mới " + v, manual ? "Đang tải file cài. Mở file vừa tải, kéo Glab Thông báo vào Applications (chọn Thay thế)."
+        : "Bấm biểu tượng Glab trên thanh menu → \"Tải bản mới\".");
+      if (manual) openMacDownload();
+    } else {
+      setUpd({ busy: false, label: UPD_LABEL, mac: null });
+      if (manual) updInfo("Đang dùng bản mới nhất", "Phiên bản " + app.getVersion() + ".");
+    }
+  } catch {
+    setUpd({ busy: false, label: UPD_LABEL });
+    if (manual) updInfo("Chưa kiểm tra được cập nhật", "Kiểm tra mạng rồi bấm lại.");
+  }
+}

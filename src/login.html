@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><title>Glab Thông báo</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif; background: #FFFDF9; color: #1C1A17; padding: 30px 34px; }
+  .logo { width: 44px; height: 44px; border-radius: 10px; }
+  h1 { font: 400 24px Georgia, serif; margin: 12px 0 6px; }
+  .sub { color: #8A827A; margin: 0 0 20px; }
+  label { display: block; font-size: 13px; margin: 12px 0 5px; font-weight: 600; }
+  input { width: 100%; padding: 10px 12px; border: 1px solid #E7DFD3; border-radius: 9px; font: inherit; background: #fff; outline: none; }
+  input:focus { border-color: #B0502B; box-shadow: 0 0 0 3px #b0502b22; }
+  .err { color: #B0502B; min-height: 22px; margin-top: 10px; font-size: 13px; }
+  button { width: 100%; margin-top: 6px; padding: 11px; border: 0; border-radius: 9px; background: #1C1A17; color: #fff; font-weight: 600; font-size: 14px; font-family: inherit; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: default; }
+  .note { color: #8A827A; font-size: 12px; margin-top: 14px; }
+</style></head>
+<body>
+  <img class="logo" src="logo.png" alt="">
+  <h1>Glab Thông báo</h1>
+  <p class="sub">Đăng nhập bằng tài khoản Glab để nhận lời mời họp, nhắc giờ họp và việc mới ngay trên máy này.</p>
+  <form id="f">
+    <label for="e">Email</label><input id="e" type="email" autocomplete="username" required>
+    <label for="p">Mật khẩu</label><input id="p" type="password" autocomplete="current-password" required>
+    <div class="err" id="err" role="alert"></div>
+    <button id="ok" type="submit">Đăng nhập</button>
+  </form>
+  <p class="note">Dùng chung tài khoản với trang Glab. Đăng nhập một lần, app tự chạy mỗi khi bật máy.</p>
+<script>
+  const e = document.getElementById("e"), p = document.getElementById("p"), err = document.getElementById("err"), ok = document.getElementById("ok");
+  e.value = decodeURIComponent(location.hash.slice(1) || "");
+  (e.value ? p : e).focus();
+  document.getElementById("f").onsubmit = async (ev) => {
+    ev.preventDefault();
+    ok.disabled = true; ok.textContent = "Đang đăng nhập…"; err.textContent = "";
+    const r = await glab.login(e.value, p.value);
+    if (!r.ok) { err.textContent = r.error || "Chưa đăng nhập được."; ok.disabled = false; ok.textContent = "Đăng nhập"; p.select(); }
+    else { ok.textContent = "Đã đăng nhập ✓"; }
+  };
+</script>
+</body></html>

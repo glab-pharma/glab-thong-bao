@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; }
+  body { font: 13.5px/1.4 "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif; background: #FFFDF9; color: #1C1A17;
+    border: 1px solid #E7DFD3; border-left: 4px solid #B0502B; cursor: pointer; user-select: none; display: flex; flex-direction: column; padding: 12px 16px 12px 14px; }
+  .top { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: #B0502B; font-weight: 600; }
+  .top img { width: 16px; height: 16px; border-radius: 4px; }
+  .top .x { margin-left: auto; border: 0; background: none; color: #8A827A; font-size: 15px; cursor: pointer; padding: 0 4px; line-height: 1; }
+  .top .x:hover { color: #1C1A17; }
+  h1 { font-size: 15px; font-weight: 600; margin-top: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  p { color: #3B3733; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .bar { position: absolute; left: 0; bottom: 0; height: 2px; background: #B0502B; opacity: .35; width: 100%; transform-origin: left; }
+  body:hover .bar { animation-play-state: paused !important; }
+</style></head>
+<body>
+  <div class="top"><img src="logo.png" alt=""> Glab <button class="x" id="x" title="Đóng">✕</button></div>
+  <h1 id="t"></h1>
+  <p id="b"></p>
+  <div class="bar" id="bar"></div>
+<script>
+  const d = JSON.parse(decodeURIComponent(location.hash.slice(1) || "%7B%7D"));
+  document.getElementById("t").textContent = d.title || "Glab";
+  document.getElementById("b").textContent = d.body || "";
+  document.title = d.title || "Glab";
+  document.getElementById("x").onclick = (e) => { e.stopPropagation(); glab.close(); };
+  document.body.onclick = () => glab.open(d.url || "/");
+  // Tự đóng sau 25 giây (nhắc giờ họp: 2 phút), dừng đếm khi rê chuột vào.
+  const secs = d.sticky ? 120 : 25;
+  const bar = document.getElementById("bar");
+  bar.style.animation = "shrink " + secs + "s linear forwards";
+  const st = document.createElement("style"); st.textContent = "@keyframes shrink { to { transform: scaleX(0); } }"; document.head.appendChild(st);
+  bar.addEventListener("animationend", () => glab.close());
+  // Tiếng chuông "ting-tong" tự tạo, không cần file âm thanh.
+  if (d.sound) {
+    try {
+      const ac = new AudioContext();
+      [[880, 0], [1318.5, 0.18]].forEach(([f, t0]) => {
+        const o = ac.createOscillator(), g = ac.createGain();
+        o.type = "sine"; o.frequency.value = f; o.connect(g); g.connect(ac.destination);
+        const t = ac.currentTime + t0;
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.28, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
+        o.start(t); o.stop(t + 0.75);
+      });
+    } catch (e) {}
+  }
+</script>
+</body></html>

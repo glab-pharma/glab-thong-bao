@@ -1,7 +1,7 @@
 {
   "name": "glab-thong-bao",
   "productName": "Glab Thông báo",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Glab Thông báo: nhận lời mời họp, nhắc giờ họp và việc mới trên máy tính (Windows, Mac)",
   "author": "Glab",
   "license": "UNLICENSED",
@@ -12,7 +12,9 @@
     "dist": "electron-builder"
   },
   "dependencies": {
-    "electron-updater": "^6.3.9"
+    "@supabase/realtime-js": "^2.121.0",
+    "electron-updater": "^6.3.9",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "electron": "^33.2.1",
@@ -22,11 +24,28 @@
     "appId": "vn.glab.thongbao",
     "productName": "Glab Thông báo",
     "executableName": "GlabThongBao",
-    "files": ["src/**/*", "package.json"],
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
     "afterPack": "build/adhoc-sign.js",
-    "publish": [{ "provider": "github", "owner": "glab-pharma", "repo": "glab-thong-bao", "releaseType": "release" }],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "glab-pharma",
+        "repo": "glab-thong-bao",
+        "releaseType": "release"
+      }
+    ],
     "win": {
-      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
       "icon": "build/icon.png",
       "artifactName": "GlabThongBao-Windows.${ext}"
     },
@@ -39,13 +58,19 @@
       "shortcutName": "Glab Thông báo"
     },
     "mac": {
-      "target": [{ "target": "dmg", "arch": ["arm64", "x64"] }],
+      "target": [
+        "dmg"
+      ],
       "icon": "build/icon.png",
       "category": "public.app-category.productivity",
       "identity": null,
       "artifactName": "GlabThongBao-Mac-${arch}.${ext}",
-      "extendInfo": { "LSUIElement": true }
+      "extendInfo": {
+        "LSUIElement": true
+      }
     },
-    "dmg": { "title": "Glab Thông báo" }
+    "dmg": {
+      "title": "Glab Thong bao"
+    }
   }
 }

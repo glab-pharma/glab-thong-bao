@@ -21,7 +21,15 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      - run: npx electron-builder --publish always
+      - if: runner.os == 'Windows'
+        run: npx electron-builder --win --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Mac: đóng từng bản một (chip Apple rồi Intel), đóng song song hay lỗi hdiutil.
+      - if: runner.os == 'macOS'
+        run: |
+          npx electron-builder --mac --arm64 --publish always
+          npx electron-builder --mac --x64 --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: "false"

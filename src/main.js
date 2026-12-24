@@ -9,13 +9,15 @@ const fs = require("fs");
 const SUPA = "https://synxyzbxpwvnjcbstcgq.supabase.co";
 const KEY = "sb_publishable_cRcWikaTHZLa2tWimuQwDA_z0MOWvW8";
 const SITE = "https://glab.glabb.workers.dev";
-const POLL_MS = 30000;
+const POLL_MS = 30000;          // chưa có kết nối tức thì: hỏi 30 giây/lần
+const POLL_LIVE_MS = 180000;    // đang có kết nối tức thì: chỉ hỏi dự phòng 3 phút/lần
 const isMac = process.platform === "darwin";
 
 if (!app.requestSingleInstanceLock()) { app.quit(); }
 
 let tray = null, loginWin = null, timer = null, busy = false;
-let sess = { access: null, refresh: null, exp: 0, email: "" };
+let sess = { access: null, refresh: null, exp: 0, email: "", uid: null };
+let rt = null, rtChannel = null, rtLive = false, again = false;
 let status = "Đang kết nối…";
 let seen = new Set();
 let firstTick = true;
@@ -29,7 +31,7 @@ function readJson(n, d) { try { return JSON.parse(fs.readFileSync(file(n), "utf8
 function writeJson(n, v) { try { fs.mkdirSync(dir(), { recursive: true }); fs.writeFileSync(file(n), JSON.stringify(v)); } catch {} }
 function saveSession() {
   try {
-    const raw = JSON.stringify({ refresh: sess.refresh, email: sess.email });
+    const raw = JSON.stringify({ refresh: sess.refresh, email: sess.email, uid: sess.uid });
     const buf = safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(raw) : null;
     if (buf) fs.writeFileSync(file("phien.dat"), buf);
   } catch {}
@@ -37,12 +39,13 @@ function saveSession() {
 function loadSession() {
   try {
     const raw = safeStorage.decryptString(fs.readFileSync(file("phien.dat")));
-    const s = JSON.parse(raw); sess.refresh = s.refresh || null; sess.email = s.email || "";
+    const s = JSON.parse(raw); sess.refresh = s.refresh || null; sess.email = s.email || ""; sess.uid = s.uid || null;
     return !!sess.refresh;
   } catch { return false; }
 }
 function clearSession() {
-  sess = { access: null, refresh: null, exp: 0, email: sess.email };
+  stopRealtime();
+  sess = { access: null, refresh: null, exp: 0, email: sess.email, uid: null };
   try { fs.unlinkSync(file("phien.dat")); } catch {}
   seen = new Set(); writeJson("da-xem.json", []);
 }
@@ -65,7 +68,9 @@ function takeSession(d) {
   sess.access = d.access_token; sess.refresh = d.refresh_token;
   sess.exp = Date.now() + (d.expires_in || 3600) * 1000;
   if (d.user && d.user.email) sess.email = d.user.email;
+  if (d.user && d.user.id) sess.uid = d.user.id;
   saveSession();
+  if (sess.uid && !rt) setTimeout(startRealtime, 0);
 }
 async function login(email, password) {
   try { takeSession(await post(SUPA + "/auth/v1/token?grant_type=password", { email, password })); }
@@ -74,13 +79,22 @@ async function login(email, password) {
     throw new ApiError(e.code, e.code === 0 ? e.message : "Chưa đăng nhập được, thử lại sau.");
   }
 }
-async function refreshNow() {
-  if (!sess.refresh) return false;
-  try { takeSession(await post(SUPA + "/auth/v1/token?grant_type=refresh_token", { refresh_token: sess.refresh })); return true; }
-  catch (e) { if (e.code === 400 || e.code === 401) clearSession(); else throw e; return false; }
+let refreshing = null; // gộp các lần làm mới phiên chạy cùng lúc (hỏi hộp thư + kết nối tức thì)
+function refreshNow() {
+  if (!sess.refresh) return Promise.resolve(false);
+  if (!refreshing) refreshing = (async () => {
+    try { takeSession(await post(SUPA + "/auth/v1/token?grant_type=refresh_token", { refresh_token: sess.refresh })); return true; }
+    catch (e) { if (e.code === 400 || e.code === 401) { clearSession(); return false; } throw e; }
+    finally { refreshing = null; }
+  })();
+  return refreshing;
+}
+async function ensureAccess() {
+  if (!sess.access || Date.now() > sess.exp - 60000) { if (!(await refreshNow())) throw new ApiError(401, "need-login"); }
+  return sess.access;
 }
 async function rpc(fn, p) {
-  if (!sess.access || Date.now() > sess.exp - 60000) { if (!(await refreshNow())) throw new ApiError(401, "need-login"); }
+  await ensureAccess();
   try { return await post(SUPA + "/rest/v1/rpc/" + fn, { p }, sess.access, "core"); }
   catch (e) {
     if (e.code === 401 && (await refreshNow())) return post(SUPA + "/rest/v1/rpc/" + fn, { p }, sess.access, "core");
@@ -154,13 +168,42 @@ ipcMain.handle("login", async (_e, email, password) => {
 });
 
 // ---------- hỏi hộp thư ----------
-function startPoll() { stopPoll(); timer = setInterval(tick, POLL_MS); tick(); }
+function startPoll() { stopPoll(); timer = setInterval(tick, rtLive ? POLL_LIVE_MS : POLL_MS); tick(); if (sess.uid) startRealtime(); }
 function stopPoll() { if (timer) clearInterval(timer); timer = null; }
+function resetPollTimer() { if (!timer) return; clearInterval(timer); timer = setInterval(tick, rtLive ? POLL_LIVE_MS : POLL_MS); }
+
+// ---------- kết nối tức thì (Supabase Realtime, kênh riêng 'inbox:<id người dùng>') ----------
+// Máy chủ có tin mới thì gửi tín hiệu 'new', app hỏi hộp thư ngay. Mất kết nối thì vẫn còn hỏi định kỳ.
+function startRealtime() {
+  if (rt || !sess.uid || !sess.refresh) return;
+  try {
+    const { RealtimeClient } = require("@supabase/realtime-js");
+    rt = new RealtimeClient(SUPA.replace(/^http/, "ws") + "/realtime/v1", {
+      params: { apikey: KEY },
+      transport: require("ws"),
+      accessToken: async () => { try { return await ensureAccess(); } catch { return null; } },
+      heartbeatIntervalMs: 25000,
+    });
+    rtChannel = rt.channel("inbox:" + sess.uid, { config: { private: true } });
+    rtChannel.on("broadcast", { event: "new" }, () => tick());
+    rtChannel.subscribe((st) => {
+      const live = st === "SUBSCRIBED";
+      if (live !== rtLive) { rtLive = live; resetPollTimer(); updateTray(); if (live) tick(); }
+    });
+  } catch { rt = null; rtChannel = null; }
+}
+function stopRealtime() {
+  try { if (rtChannel) rtChannel.unsubscribe(); if (rt) rt.disconnect(); } catch {}
+  rt = null; rtChannel = null; if (rtLive) { rtLive = false; resetPollTimer(); }
+}
+
 async function tick() {
-  if (busy || !sess.refresh) return; busy = true;
+  if (!sess.refresh) return;
+  if (busy) { again = true; return; } // tín hiệu đến lúc đang hỏi: hỏi lại ngay sau đó
+  busy = true;
   try {
     const items = (await rpc("api_push_inbox", { limit: 20 })) || [];
-    status = "đang nhận thông báo";
+    status = rtLive ? "đang nhận thông báo (tức thì)" : "đang nhận thông báo";
     const fresh = items.filter((it) => it && it.id != null && !seen.has(String(it.id))).reverse(); // cũ trước, mới sau
     const cutoff = Date.now() - 3 * 3600 * 1000;
     const freshLogin = seen.size === 0 && firstTick;
@@ -177,7 +220,7 @@ async function tick() {
   } catch (e) {
     if (e.code === 401 && !sess.refresh) { status = "cần đăng nhập lại"; busy = false; showLogin(); return; }
     status = e.code === 0 ? "mất mạng, đang thử lại" : e.code === 404 ? "máy chủ chưa sẵn sàng" : "lỗi " + e.code + ", đang thử lại";
-  } finally { busy = false; updateTray(); }
+  } finally { busy = false; updateTray(); if (again) { again = false; setTimeout(tick, 300); } }
 }
 
 // ---------- biểu tượng + menu ----------
